@@ -25,7 +25,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID || vars.D1_DATABASE_ID }}
-      D1_DB_NAME: ${{ secrets.D1_DB_NAME || vars.D1_DB_NAME || 'mail_free_db' }}
+      D1_DB_NAME: ${{ secrets.D1_DB_NAME || vars.D1_DB_NAME || 'maill_free_db' }}
       R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || vars.R2_BUCKET_NAME || 'mail-eml' }}
       ADMIN_NAME: ${{ secrets.ADMIN_NAME || vars.ADMIN_NAME || 'admin' }}
       ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD || vars.ADMIN_PASSWORD }}
@@ -97,15 +97,23 @@ jobs:
 
       - name: 📦 Set up R2 bucket
         run: |
-          if ! wrangler r2 bucket list | grep -q "${R2_BUCKET_NAME}"; then
-            wrangler r2 bucket create "${R2_BUCKET_NAME}"
+          set +e
+          BUCKET_LIST=$(wrangler r2 bucket list 2>&1)
+          LIST_STATUS=$?
+          set -e
+          if [ $LIST_STATUS -eq 0 ] && echo "$BUCKET_LIST" | grep -q "${R2_BUCKET_NAME}"; then
+            echo "✅ R2 bucket '${R2_BUCKET_NAME}' already exists."
+          elif [ $LIST_STATUS -eq 0 ]; then
+            wrangler r2 bucket create "${R2_BUCKET_NAME}" || echo "⚠️ R2 bucket creation returned non-zero (may already exist); continuing deploy."
+          else
+            echo "⚠️ Skipping R2 bucket auto-create (list failed; assuming existing bucket '${R2_BUCKET_NAME}' is ready)."
           fi
 
       - name: 🗄️ Initialize D1 database tables
         run: |
           CONFIG_FILE="wrangler-deploy.toml"
           if [ -f "d1-init.sql" ]; then
-            wrangler d1 execute "${D1_DB_NAME}" -c "$CONFIG_FILE" --file=d1-init.sql --remote
+            wrangler d1 execute TEMP_MAIL_DB -c "$CONFIG_FILE" --file=d1-init.sql --remote
           fi
 
       - name: 🚀 Deploy
