@@ -13,9 +13,8 @@ database_id = "PLACEHOLDER_D1_ID" # 部署时由环境变量或 CI 注入真实 
 # 环境变量
 [vars]
 ADMIN_NAME = "admin"
-# 注意：MAIL_DOMAIN 不要包含根域名 959298.xyz——包含根域名会让 seedMailDomainsFromEnv
-# 每小时把无 DNS 的镜像子域名播种进 mail_domains（死域名污染）
-MAIL_DOMAIN = "bura25.959298.xyz,esgfse.959298.xyz,tj56.959298.xyz,95d6rg.959298.xyz,dsg3.959298.xyz,q9gb6.959298.xyz,mxg9.959298.xyz,3195.959298.xyz,cxg95.959298.xyz,rgs62.959298.xyz"
+# 显式配置的可用域名（包含主域名与外部中继域名；域名轮换仅作用于 ROOT_MAIL_ZONE 单级子域名，不会污染根域名/外部域名）
+MAIL_DOMAIN = "959298.xyz,iseeu.asia,unlockaiuse.com,bura25.959298.xyz,esgfse.959298.xyz,tj56.959298.xyz,95d6rg.959298.xyz,dsg3.959298.xyz,q9gb6.959298.xyz,mxg9.959298.xyz,3195.959298.xyz,cxg95.959298.xyz,rgs62.959298.xyz"
 ROOT_MAIL_ZONE = "959298.xyz"
 AUTO_ROTATION_ENABLED = "false"
 AUTO_DOMAIN_PREFIX = "auto"

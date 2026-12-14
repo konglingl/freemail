@@ -11,11 +11,18 @@ import PostalMime from 'postal-mime';
  * @returns {Promise<object>} 包含 text 和 html 属性的对象
  */
 export async function parseEmailBody(raw) {
-  if (!raw) return { text: '', html: '' };
+  if (!raw) return { text: '', html: '', subject: '', from: '', to: '' };
   const email = await PostalMime.parse(raw);
+  const fromAddr = email?.from?.address || '';
+  const toAddrs = Array.isArray(email?.to)
+    ? email.to.map((item) => item?.address || '').filter(Boolean).join(',')
+    : '';
   return {
     text: email.text || '',
     html: email.html || '',
+    subject: email.subject || '',
+    from: fromAddr,
+    to: toAddrs,
   };
 }
 
