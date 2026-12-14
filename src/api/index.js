@@ -21,6 +21,8 @@ import { getJwtPayload, errorResponse } from './helpers.js';
 export async function handleApiRequest(request, db, env, options = {
   mockOnly: false,
   resendApiKey: '',
+  sendflareApiKey: '',
+  cyberpersonsApiKey: '',
   adminName: '',
   r2: null,
   authPayload: null,
@@ -28,7 +30,6 @@ export async function handleApiRequest(request, db, env, options = {
 }) {
   const url = new URL(request.url);
   const path = url.pathname;
-  const isMock = !!options.mockOnly;
   const isMailboxOnly = !!options.mailboxOnly;
 
   // 邮箱用户只能访问特定的API端点和自己的数据
@@ -36,15 +37,15 @@ export async function handleApiRequest(request, db, env, options = {
     const payload = getJwtPayload(request, options);
     const mailboxAddress = payload?.mailboxAddress;
     const mailboxId = payload?.mailboxId;
-    
+
     // 允许的API端点
-    const allowedPaths = ['/api/emails', '/api/email/', '/api/auth', '/api/quota', '/api/mailbox/password'];
+    const allowedPaths = ['/api/emails', '/api/email/', '/api/auth', '/api/quota', '/api/mailbox/info', '/api/mailbox/password'];
     const isAllowedPath = allowedPaths.some(allowedPath => path.startsWith(allowedPath));
-    
+
     if (!isAllowedPath) {
       return errorResponse('访问被拒绝', 403);
     }
-    
+
     // 对于邮件相关API，限制只能访问自己的邮箱
     if (path === '/api/emails' && request.method === 'GET') {
       const requestedMailbox = url.searchParams.get('mailbox');
@@ -56,7 +57,7 @@ export async function handleApiRequest(request, db, env, options = {
         url.searchParams.set('mailbox', mailboxAddress);
       }
     }
-    
+
     // 对于单个邮件操作，验证邮件是否属于该用户的邮箱
     if (path.startsWith('/api/email/') && mailboxId) {
       const emailId = path.split('/')[3];
@@ -103,6 +104,7 @@ export async function handleApiRequest(request, db, env, options = {
 }
 
 export { handleUsersApi } from './users.js';
+export { handleMailDomainAdminApi } from './mailDomainAdmin.js';
 export { handleMailboxesApi } from './mailboxes.js';
 export { handleEmailsApi } from './emails.js';
 export { handleSendApi } from './send.js';

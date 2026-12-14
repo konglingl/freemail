@@ -1,5 +1,6 @@
 -- Cloudflare D1 数据库初始化脚本
--- 首次部署时执行：wrangler d1 execute freemail --file=./d1-init.sql
+-- 首次部署时执行：wrangler d1 execute maill_free_db --file=./d1-init.sql
+-- 或修改 wrangler.toml 绑定后执行：wrangler d1 execute <database_name> --file=./d1-init.sql
 
 -- 启用外键约束
 PRAGMA foreign_keys = ON;
@@ -45,11 +46,7 @@ CREATE TABLE IF NOT EXISTS messages (
   FOREIGN KEY(mailbox_id) REFERENCES mailboxes(id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_messages_mailbox_id           ON messages(mailbox_id);
-CREATE INDEX IF NOT EXISTS idx_messages_received_at          ON messages(received_at DESC);
-CREATE INDEX IF NOT EXISTS idx_messages_r2_object_key        ON messages(r2_object_key);
 CREATE INDEX IF NOT EXISTS idx_messages_mailbox_received     ON messages(mailbox_id, received_at DESC);
-CREATE INDEX IF NOT EXISTS idx_messages_mailbox_received_read ON messages(mailbox_id, received_at DESC, is_read);
 
 -- ────────────────────────────────────────
 -- 用户表
@@ -100,9 +97,33 @@ CREATE TABLE IF NOT EXISTS sent_emails (
   status        TEXT    DEFAULT 'queued',
   scheduled_at  TEXT,
   created_at    TEXT    DEFAULT CURRENT_TIMESTAMP,
-  updated_at    TEXT    DEFAULT CURRENT_TIMESTAMP
+  updated_at    TEXT    DEFAULT CURRENT_TIMESTAMP,
+  provider      TEXT    NOT NULL DEFAULT 'resend'
 );
 
 CREATE INDEX IF NOT EXISTS idx_sent_emails_resend_id      ON sent_emails(resend_id);
 CREATE INDEX IF NOT EXISTS idx_sent_emails_status_created ON sent_emails(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sent_emails_from_addr      ON sent_emails(from_addr);
+
+-- ────────────────────────────────────────
+-- 邮箱域名轮换管理表
+-- ────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS mail_domains (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  domain        TEXT    NOT NULL UNIQUE,
+  label         TEXT    NOT NULL,
+  kind          TEXT    NOT NULL CHECK(kind IN ('manual', 'auto')),
+  status        TEXT    NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'retired', 'failed')),
+  preserve      INTEGER NOT NULL DEFAULT 0,
+  dns_status    TEXT    NOT NULL DEFAULT 'active',
+  restore_until TEXT,
+  created_at    TEXT    DEFAULT CURRENT_TIMESTAMP,
+  updated_at    TEXT    DEFAULT CURRENT_TIMESTAMP,
+  retired_at    TEXT,
+  last_error    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_mail_domains_status        ON mail_domains(status);
+CREATE INDEX IF NOT EXISTS idx_mail_domains_kind_status   ON mail_domains(kind, status);
+CREATE INDEX IF NOT EXISTS idx_mail_domains_dns_status    ON mail_domains(dns_status);
+CREATE INDEX IF NOT EXISTS idx_mail_domains_restore_until ON mail_domains(restore_until);

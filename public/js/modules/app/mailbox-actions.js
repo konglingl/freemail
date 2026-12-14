@@ -180,7 +180,35 @@ export function updateEmailDisplay(elements, address) {
   if (listCard) listCard.style.display = 'block';
 }
 
-export async function selectMailboxAddress(address, elements, api, refresh, autoRefreshCallback, updateMailboxInfoUI) {
+export function resetMailboxDisplay(elements = {}) {
+  const { email, emailActions, listCard, list, pager } = elements;
+  const emailText = document.getElementById('email-text');
+  if (emailText) emailText.innerHTML = '<span class="placeholder-text">点击右侧生成按钮创建邮箱地址</span>';
+  else if (email) email.textContent = '点击生成邮箱';
+
+  email?.classList.remove('has-email');
+  if (emailActions) emailActions.style.display = 'none';
+  if (listCard) listCard.style.display = 'none';
+  if (list) list.innerHTML = '';
+  if (pager) pager.style.display = 'none';
+}
+
+export async function selectMailboxAddress(address, elements, api, refresh, autoRefreshCallback, updateMailboxInfoUI, showToast) {
+  let info = null;
+  try {
+    const r = await api(`/api/mailbox/info?address=${encodeURIComponent(address)}`);
+    if (r && r.ok) info = await r.json();
+  } catch (_) {}
+
+  if (info && (info.id === null || info.id === undefined)) {
+    clearCurrentMailbox();
+    setCurrentMailboxInfo(null);
+    resetMailboxDisplay(elements);
+    stopAutoRefresh();
+    if (showToast) showToast('该邮箱已被管理员删除，请重新生成', 'warn');
+    return false;
+  }
+
   setCurrentMailbox(address);
   updateEmailDisplay(elements, address);
 
@@ -188,18 +216,15 @@ export async function selectMailboxAddress(address, elements, api, refresh, auto
     el.classList.toggle('selected', el.querySelector('.address')?.textContent === address);
   });
 
-  try {
-    const r = await api(`/api/mailbox/info?address=${encodeURIComponent(address)}`);
-    if (r.ok) {
-      const info = await r.json();
-      setCurrentMailboxInfo(info);
-      updateMailboxInfoUI(info);
-    }
-  } catch (_) {}
+  if (info) {
+    setCurrentMailboxInfo(info);
+    updateMailboxInfoUI(info);
+  }
 
   resetPager(elements);
   startAutoRefresh(autoRefreshCallback);
   await refresh();
+  return true;
 }
 
 export async function toggleMailboxPin(event, address, api, showToast, loadMailboxes) {
@@ -226,10 +251,8 @@ export async function deleteMailboxAddress(event, address, elements, api, showTo
       showToast('邮箱已删除', 'success');
       if (getCurrentMailbox() === address) {
         clearCurrentMailbox();
-        if (elements.email) elements.email.textContent = '点击生成邮箱';
-        elements.email?.classList.remove('has-email');
-        if (elements.emailActions) elements.emailActions.style.display = 'none';
-        if (elements.list) elements.list.innerHTML = '';
+        setCurrentMailboxInfo(null);
+        resetMailboxDisplay(elements);
         stopAutoRefresh();
       }
       await loadMailboxes({ forceFresh: true });
@@ -295,6 +318,7 @@ export default {
   generateBatchMailboxes,
   createCustomMailbox,
   updateEmailDisplay,
+  resetMailboxDisplay,
   selectMailboxAddress,
   toggleMailboxPin,
   deleteMailboxAddress,

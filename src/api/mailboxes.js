@@ -3,10 +3,10 @@
  * @module api/mailboxes
  */
 
-import { getJwtPayload, isStrictAdmin, errorResponse } from './helpers.js';
+import { getJwtPayload, isStrictAdmin, getMailboxAccess, errorResponse } from './helpers.js';
 import { buildMockMailboxes, MOCK_DOMAINS } from './mock.js';
 import { extractEmail, generateRandomId } from '../utils/common.js';
-import { getCachedUserQuota, getCachedSystemStat } from '../utils/cache.js';
+import { getCachedUserQuota, getCachedSystemStat, invalidateSystemStatCache } from '../utils/cache.js';
 import {
   getOrCreateMailboxId,
   toggleMailboxPin,
@@ -48,6 +48,10 @@ async function createRandomMailboxesForDomains({ db, domains, countPerDomain = 3
       }
       created.push({ email, domain, expires: Date.now() + 3600000 });
     }
+  }
+
+  if (created.length > 0) {
+    invalidateSystemStatCache('total_mailboxes');
   }
 
   return created;
@@ -217,6 +221,8 @@ export async function handleMailboxesApi(request, db, env, url, path, options) {
       }
 
       const row = results[0];
+      const access = await getMailboxAccess(db, request, options, { mailboxId: row.id });
+      if (!access.allowed) return errorResponse('Forbidden', 403);
       return Response.json({
         id: row.id,
         address: row.address,
@@ -233,13 +239,12 @@ export async function handleMailboxesApi(request, db, env, url, path, options) {
   if (path === '/api/user/quota' && request.method === 'GET') {
     const payload = getJwtPayload(request, options);
     const uid = Number(payload?.userId || 0);
-    const role = payload?.role || '';
 
     if (isMock) {
       return Response.json({ limit: 999, used: 2, remaining: 997 });
     }
 
-    if (isStrictAdmin(request, options) || role === 'admin') {
+    if (isStrictAdmin(request, options)) {
       const totalMailboxes = await getCachedSystemStat(db, 'total_mailboxes', async () => {
         return await getTotalMailboxCount(db);
       });
@@ -324,6 +329,7 @@ export async function handleMailboxesApi(request, db, env, url, path, options) {
         } else {
           const uname = String(options?.adminName || 'admin').toLowerCase();
           await db.prepare("INSERT INTO users (username, role, can_send, mailbox_limit) VALUES (?, 'admin', 1, 9999)").bind(uname).run();
+          invalidateSystemStatCache('user_stats');
           const again = await db.prepare('SELECT id FROM users WHERE username = ?').bind(uname).all();
           uid = Number(again?.results?.[0]?.id || 0);
         }
@@ -331,6 +337,7 @@ export async function handleMailboxesApi(request, db, env, url, path, options) {
 
       if (!uid && !strictAdmin) return Response.json({ list: [], total: 0 });
 
+      // 支持两种分页参数：page/size 或 limit/offset
       let limit, offset;
       const pageParam = url.searchParams.get('page');
       const sizeParam = url.searchParams.get('size');
@@ -389,57 +396,142 @@ export async function handleMailboxesApi(request, db, env, url, path, options) {
       }
 
       const whereClause = whereConditions.length > 0 ? 'WHERE ' + whereConditions.join(' AND ') : '';
+      bindParams.push(limit, offset);
 
-      const totalBindParams = [...bindParams];
-      const countSql = useUserFilter
-        ? `SELECT COUNT(*) AS total FROM mailboxes m LEFT JOIN user_mailboxes um ON m.id = um.mailbox_id ${whereClause}`
-        : `SELECT COUNT(*) AS total FROM mailboxes m ${whereClause}`;
-      const totalRes = await db.prepare(countSql).bind(...totalBindParams).all();
-      const total = Number(totalRes?.results?.[0]?.total || 0);
+      const countBindParams = bindParams.slice(0, -2);
 
-      const listSql = useUserFilter
-        ? `
+      if (strictAdmin && uid) {
+        const adminBindParams = [uid, ...bindParams];
+        const adminCountBindParams = [uid, ...countBindParams];
+
+        let total;
+        if (whereConditions.length === 0) {
+          total = await getTotalMailboxCount(db);
+        } else {
+          const countResult = await db.prepare(`
+            SELECT COUNT(*) as total
+            FROM mailboxes m
+            LEFT JOIN user_mailboxes um ON m.id = um.mailbox_id AND um.user_id = ?
+            ${whereClause}
+          `).bind(...adminCountBindParams).first();
+          total = countResult?.total || 0;
+        }
+
+        const { results } = await db.prepare(`
           SELECT m.id, m.address, m.created_at, COALESCE(um.is_pinned, 0) AS is_pinned,
                  CASE WHEN (m.password_hash IS NULL OR m.password_hash = '') THEN 1 ELSE 0 END AS password_is_default,
                  COALESCE(m.can_login, 0) AS can_login,
                  m.forward_to, COALESCE(m.is_favorite, 0) AS is_favorite
           FROM mailboxes m
-          LEFT JOIN user_mailboxes um ON m.id = um.mailbox_id
+          LEFT JOIN user_mailboxes um ON m.id = um.mailbox_id AND um.user_id = ?
           ${whereClause}
           ORDER BY COALESCE(um.is_pinned, 0) DESC, m.created_at DESC, m.id DESC
           LIMIT ? OFFSET ?
-        `
-        : `
-          SELECT m.id, m.address, m.created_at, COALESCE(m.is_pinned, 0) AS is_pinned,
+        `).bind(...adminBindParams).all();
+        return Response.json({ list: results || [], total });
+      } else if (strictAdmin) {
+        let total;
+        if (whereConditions.length === 0) {
+          total = await getTotalMailboxCount(db);
+        } else {
+          const countResult = await db.prepare(`
+            SELECT COUNT(*) as total
+            FROM mailboxes m
+            ${whereClause}
+          `).bind(...countBindParams).first();
+          total = countResult?.total || 0;
+        }
+
+        const { results } = await db.prepare(`
+          SELECT m.id, m.address, m.created_at, 0 AS is_pinned,
                  CASE WHEN (m.password_hash IS NULL OR m.password_hash = '') THEN 1 ELSE 0 END AS password_is_default,
                  COALESCE(m.can_login, 0) AS can_login,
                  m.forward_to, COALESCE(m.is_favorite, 0) AS is_favorite
           FROM mailboxes m
           ${whereClause}
-          ORDER BY COALESCE(m.is_pinned, 0) DESC, m.created_at DESC, m.id DESC
+          ORDER BY m.created_at DESC, m.id DESC
           LIMIT ? OFFSET ?
-        `;
-      const listRes = await db.prepare(listSql).bind(...bindParams, limit, offset).all();
-      return Response.json({ list: listRes?.results || [], total });
-    } catch (e) {
-      return errorResponse(String(e?.message || '加载邮箱列表失败'), 500);
+        `).bind(...bindParams).all();
+        return Response.json({ list: results || [], total });
+      } else {
+        const countResult = await db.prepare(`
+          SELECT COUNT(*) as total
+          FROM user_mailboxes um
+          JOIN mailboxes m ON m.id = um.mailbox_id
+          ${whereClause}
+        `).bind(...countBindParams).first();
+        const total = countResult?.total || 0;
+
+        const { results } = await db.prepare(`
+          SELECT m.id, m.address, m.created_at, um.is_pinned,
+                 CASE WHEN (m.password_hash IS NULL OR m.password_hash = '') THEN 1 ELSE 0 END AS password_is_default,
+                 COALESCE(m.can_login, 0) AS can_login,
+                 m.forward_to, COALESCE(m.is_favorite, 0) AS is_favorite
+          FROM user_mailboxes um
+          JOIN mailboxes m ON m.id = um.mailbox_id
+          ${whereClause}
+          ORDER BY um.is_pinned DESC, m.created_at DESC, m.id DESC
+          LIMIT ? OFFSET ?
+        `).bind(...bindParams).all();
+        return Response.json({ list: results || [], total });
+      }
+    } catch (_) {
+      return Response.json({ list: [], total: 0 });
     }
   }
 
+  // 切换邮箱置顶状态
   if (path === '/api/mailboxes/pin' && request.method === 'POST') {
+    if (isMock) return errorResponse('演示模式不可操作', 403);
+    let address = url.searchParams.get('address');
+    if (!address) {
+      try {
+        const ct = request.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          address = (await request.json())?.address;
+        } else if (ct.includes('multipart/form-data') || ct.includes('application/x-www-form-urlencoded')) {
+          const fd = await request.formData();
+          address = fd.get('address');
+        }
+      } catch (_) {}
+    }
+    if (!address) return errorResponse('缺少 address 参数', 400);
+    address = extractEmail(String(address).trim().toLowerCase());
+    const payload = getJwtPayload(request, options);
+    let uid = Number(payload?.userId || 0);
+
+    if (!uid && isStrictAdmin(request, options)) {
+      try {
+        const { results } = await db.prepare('SELECT id FROM users WHERE username = ?')
+          .bind(String(options?.adminName || 'admin').toLowerCase()).all();
+        if (results && results.length) {
+          uid = Number(results[0].id);
+        } else {
+          const uname = String(options?.adminName || 'admin').toLowerCase();
+          await db.prepare("INSERT INTO users (username, role, can_send, mailbox_limit) VALUES (?, 'admin', 1, 9999)").bind(uname).run();
+          invalidateSystemStatCache('user_stats');
+          const again = await db.prepare('SELECT id FROM users WHERE username = ?').bind(uname).all();
+          uid = Number(again?.results?.[0]?.id || 0);
+        }
+      } catch (_) { uid = 0; }
+    }
+    if (!uid) return errorResponse('未登录', 401);
     try {
-      const payload = getJwtPayload(request, options);
-      const uid = Number(payload?.userId || 0);
-      const address = extractEmail(url.searchParams.get('address') || '');
+      if (!isStrictAdmin(request, options)) {
+        const access = await getMailboxAccess(db, request, options, { address });
+        if (!access.exists) return errorResponse('Not Found', 404);
+        if (!access.allowed) return errorResponse('Forbidden', 403);
+      }
       const result = await toggleMailboxPin(db, address, uid);
-      return Response.json(result);
+      return Response.json({ success: true, ...result });
     } catch (e) {
-      return errorResponse(String(e?.message || '操作失败'), 400);
+      return errorResponse('操作失败: ' + e.message, 500);
     }
   }
 
-  const adminRes = await handleMailboxAdminApi(request, db, env, url, path, options);
-  if (adminRes) return adminRes;
+  // 委托给管理员 API 处理剩余操作
+  const adminResult = await handleMailboxAdminApi(request, db, url, path, options);
+  if (adminResult) return adminResult;
 
   return null;
 }

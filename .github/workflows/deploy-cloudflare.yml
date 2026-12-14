@@ -6,6 +6,9 @@ on:
     paths:
       - "src/**"
       - "public/**"
+      - "package.json"
+      - "package-lock.json"
+      - "d1-init.sql"
       - "wrangler.toml"
       - "README.md"
       - ".github/workflows/deploy-cloudflare.yml"
@@ -42,6 +45,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+          cache: "npm"
+
+      - name: 📦 安装项目依赖 / Install project dependencies
+        run: npm ci
 
       - name: 📦 Install Wrangler
         run: npm install -g wrangler
@@ -68,7 +75,7 @@ jobs:
           [ -n "$ROOT_MAIL_ZONE" ] && sed -i "s|^ROOT_MAIL_ZONE = .*|ROOT_MAIL_ZONE = \"${ROOT_MAIL_ZONE}\"|" "$CONFIG_FILE"
           [ -n "$AUTO_ROTATION_ENABLED" ] && sed -i "s|^AUTO_ROTATION_ENABLED = .*|AUTO_ROTATION_ENABLED = \"${AUTO_ROTATION_ENABLED}\"|" "$CONFIG_FILE"
           [ -n "$AUTO_DOMAIN_PREFIX" ] && sed -i "s|^AUTO_DOMAIN_PREFIX = .*|AUTO_DOMAIN_PREFIX = \"${AUTO_DOMAIN_PREFIX}\"|" "$CONFIG_FILE"
-          [ -n "$CF_ZONE_ID" ] && sed -i "s|^# CF_ZONE_ID = .*|CF_ZONE_ID = \"${CF_ZONE_ID}\"|" "$CONFIG_FILE" || true
+          [ -n "$CF_ZONE_ID" ] && sed -i "s|^#\?[[:space:]]*CF_ZONE_ID = .*|CF_ZONE_ID = \"${CF_ZONE_ID}\"|" "$CONFIG_FILE" || true
           echo "✅ Config generated."
 
       - name: 🐬 Set up D1 database
